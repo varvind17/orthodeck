@@ -10,13 +10,13 @@
   const MIN = 60 * 1000, DAY = 24 * 60 * MIN;
   const LEARN_STEPS = [1, 10], RELEARN_STEPS = [10];
   const LEARN_AHEAD = 20 * MIN;
-  const APP_VERSION = 'v4.5';
+  const APP_VERSION = 'v4.6';
   const DEFAULTS = {
     id: 'main', newPerDay: 40, maxReviews: 200, domains: DOMAINS.map((d) => d.key),
     apiKey: '', model: 'claude-sonnet-4-6', gKey: '', gCx: '', dayStart: 4,
     retention: 0.9, burySiblings: true, reverse: true, leechThreshold: 8, leechAction: 'suspend', examDate: '',
     dbxKey: '', dbxRefresh: '', dbxFreq: 'weekly', dbxLastSync: 0, dbxLastSnapshot: 0, dbxRev: '',
-    qPerDay: 10, qMode: 'auto', qSections: [], qStyle: 'mixed', qLapse: true
+    qPerDay: 10, qMode: 'auto', qSections: [], qStyle: 'mixed', qLapse: true, tapRate: true
   };
   const TYPES = { classification: 'Classification', anatomy: 'Anatomy / approach', diagnosis: 'Diagnosis', management: 'Management', cloze: 'Cloze' };
   const FLAGS = { '': 'None', verify: 'Verify against source', notboard: 'Not board-relevant', hard: 'Keeps tripping me', fix: 'Needs rewrite' };
@@ -129,11 +129,15 @@
   const active = (c) => !prog(c.id).suspended;
   function enabledCards(domainKey) { const keys = domainKey ? [domainKey] : settings.domains; return allCards().filter((c) => keys.includes(c.d) && active(c)); }
   function newToday() { return (stats[todayKey()] || {}).new || 0; }
+  // Limits are per day: what's left is the setting minus what was already done today.
+  function revToday() { return (stats[todayKey()] || {}).rev || 0; }
+  function reviewsLeft() { return Math.max(0, (settings.maxReviews || 200) - revToday()); }
   function counts(domainKey) {
     const now = Date.now(); let due = 0, learn = 0, fresh = 0, seen = 0, total = 0;
     enabledCards(domainKey).forEach((c) => { const p = prog(c.id); total++; if (p.state === 'new') fresh++; else { seen++; if (p.due <= now) { if (p.state === 'review') due++; else learn++; } } });
     const newAllowed = Math.max(0, settings.newPerDay - newToday());
-    return { due, learn, fresh: Math.min(fresh, newAllowed), freshTotal: fresh, seen, total };
+    const left = reviewsLeft();
+    return { due: Math.min(due, left), dueTotal: due, waiting: Math.max(0, due - left), learn, fresh: Math.min(fresh, newAllowed), freshTotal: fresh, seen, total };
   }
   function buildQueue(domainKey, opts = {}) {
     const now = Date.now(); const cards = enabledCards(domainKey);
@@ -143,11 +147,13 @@
     if (opts.cram) return shuffle(learning.concat(review));
     const newAllowed = opts.ahead ? (opts.limit || 10) : (opts.limit ? opts.limit : Math.max(0, settings.newPerDay - newToday()));
     let picked = weightedPick(fresh, newAllowed * 3).filter((c) => !c.reverse || prog(c.parent).state !== 'new');
+    // A card and its reverse never share a session (deduped below).
     if (settings.burySiblings) { const seenFam = new Set(); picked = picked.filter((c) => { if (!c.fam) return true; if (seenFam.has(c.fam)) return false; seenFam.add(c.fam); return true; }); }
     picked = picked.slice(0, newAllowed);
-    let q = learning.concat(review.slice(0, settings.maxReviews));
+    let q = learning.concat(review.slice(0, reviewsLeft()));
+    q = q.concat(picked); const base = new Set(); q = q.filter((c) => { const k = c.parent || c.id; if (base.has(k)) return false; base.add(k); return true; }); picked = q.filter((c) => prog(c.id).state === 'new'); q = q.filter((c) => prog(c.id).state !== 'new');
     picked.forEach((c, i) => { const pos = Math.min(q.length, Math.floor((i + 1) * q.length / (picked.length + 1)) + i); q.splice(pos, 0, c); });
-    if (opts.limit && !opts.ahead) q = q.slice(0, opts.limit);
+    if (opts.limit) q = q.slice(0, opts.limit);
     return q;
   }
   function weightedPick(cards, n) {
@@ -173,7 +179,7 @@
     invalidate();
   }
   const saveSettings = () => DB.put('settings', settings);
-  async function bumpStats(isNew, delta = 1) { const k = todayKey(); stats[k] = stats[k] || { id: k, reviews: 0, new: 0 }; stats[k].reviews = Math.max(0, stats[k].reviews + delta); if (isNew) stats[k].new = Math.max(0, stats[k].new + delta); await DB.put('stats', stats[k]); }
+  async function bumpStats(isNew, delta = 1, isRev = false) { const k = todayKey(); stats[k] = stats[k] || { id: k, reviews: 0, new: 0, rev: 0 }; stats[k].reviews = Math.max(0, stats[k].reviews + delta); if (isNew) stats[k].new = Math.max(0, stats[k].new + delta); if (isRev) stats[k].rev = Math.max(0, (stats[k].rev || 0) + delta); await DB.put('stats', stats[k]); }
   async function logReview(card, before, r) { await DB.put('log', { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), cardId: card.id, d: card.d, r, state: before.state, ts: Date.now() }); }
 
   // ---------- navigation ----------
@@ -189,11 +195,11 @@
     if (c.due) parts.push(`<em>${c.due}</em> ${c.due === 1 ? 'card' : 'cards'} due`);
     if (c.learn) parts.push(`<em>${c.learn}</em> still learning`);
     if (c.fresh) parts.push(`<em>${c.fresh}</em> new`);
-    $('due-lead').innerHTML = parts.length ? parts.join(', ') + '.' : (c.freshTotal ? 'All caught up. New cards unlock tomorrow.' : 'All caught up.');
+    $('due-lead').innerHTML = (parts.length ? parts.join(', ') + '.' : (c.freshTotal ? 'All caught up. New cards unlock tomorrow.' : 'All caught up.')) + (c.waiting ? `<br><span style="font-size:.6em;color:var(--muted)">${c.waiting} more waiting beyond today's limit of ${settings.maxReviews} — Postpone spreads them out.</span>` : '');
     const qn = Object.keys(queue).length; $('queue-note').classList.toggle('hidden', !qn);
     $('queue-note').innerHTML = qn ? `<b style="color:var(--accent)">${qn}</b> generated ${qn === 1 ? 'card is' : 'cards are'} waiting for your review.` : '';
     if (settings.examDate) { const days = Math.ceil((new Date(settings.examDate + 'T00:00') - Date.now()) / DAY); const unseen = allCards().filter((c) => active(c) && settings.domains.includes(c.d) && prog(c.id).state === 'new').length; const perDay = settings.newPerDay || 1; const need = Math.ceil(unseen / perDay); $('exam-note').classList.remove('hidden'); $('exam-note').innerHTML = days >= 0 ? `<b style="color:var(--accent)">${days}</b> days to the exam · ${unseen} unseen cards ≈ ${need} days at ${perDay}/day${need > days ? ' — raise new cards/day to finish in time' : ''}.` : 'Exam date has passed — update it in Settings.'; } else $('exam-note').classList.add('hidden');
-    const backlog = c.due + c.learn;
+    const backlog = c.dueTotal + c.learn;
     $('btn-postpone').classList.toggle('hidden', !backlog);
     $('postpone-note').classList.toggle('hidden', !backlog);
     if (backlog) {
@@ -261,7 +267,7 @@
     const q = buildQueue(domainKey, opts);
     if (!q.length) { toast(opts.cram ? 'Nothing to cram in that selection — study some cards first.' : domainKey ? 'Nothing due in this domain — try Quick 10.' : 'Nothing due right now.'); return; }
     session = { queue: q, done: 0, total: q.length, undo: [], domain: domainKey || null, again: 0, misses: new Set(), cram: !!opts.cram };
-    $('study-title').textContent = opts.cram ? 'Cram' : domainKey ? DOMAIN_BY_KEY[domainKey].name : (opts.limit ? 'Quick session' : 'Studying');
+    session.title = opts.cram ? 'Cram' : domainKey ? DOMAIN_BY_KEY[domainKey].name : (opts.limit ? 'Quick session' : 'Studying');
     $('done').classList.add('hidden'); $('cardwrap').classList.remove('hidden'); document.querySelector('#study .toolrow').classList.remove('hidden');
     show('study'); nextCard();
   }
@@ -269,12 +275,12 @@
     const now = Date.now(); if (!session.queue.length) return finishSession();
     let idx = session.queue.findIndex((c) => { const p = prog(c.id); return p.state === 'new' || p.state === 'review' || p.due <= now || session.cram; }); if (idx < 0) idx = 0;
     current = cardById(session.queue[idx].id) || session.queue[idx]; session.queue.splice(idx, 1);
-    revealed = false; renderCard(); $('study-progress').style.width = Math.round(100 * session.done / session.total) + '%';
+    revealed = false; renderCard(); $('study-title').textContent = `${session.title} · ${session.queue.length + 1} left`; $('study-progress').style.width = Math.round(100 * session.done / session.total) + '%';
   }
   function renderCard() {
     const c = current, p = prog(c.id), cz = isCloze(c);
     $('c-domain').innerHTML = `<b>${DOMAIN_BY_KEY[c.d]?.name || 'Custom'}</b>${c.user ? ' · yours' : ''}${c.reverse ? ' · reverse' : ''}${p.flag ? `<span class="flagpill">${FLAGS[p.flag] || 'Flagged'}</span>` : ''}${p.leech ? '<span class="flagpill">leech</span>' : ''}`;
-    $('c-type').textContent = (TYPES[c.t] || '') + (p.state === 'new' ? ' · new' : p.state === 'review' ? '' : ' · learning');
+    $('c-type').textContent = (c.reverse ? '↩ Reverse — name it · ' : '') + (TYPES[c.t] || '') + (p.state === 'new' ? ' · new' : p.state === 'review' ? '' : ' · learning');
     if (cz) { $('c-q').innerHTML = revealed ? clozeBack(c.q) : clozeFront(c.q); $('c-a').textContent = c.a || ''; } else { $('c-q').textContent = c.q; $('c-a').textContent = c.a; }
     $('c-a').style.display = $('c-a').textContent ? '' : 'none';
     const imgs = $('c-imgs'); imgs.innerHTML = ''; (c.images || []).forEach((im) => imgs.appendChild(imgEl(im)));
@@ -283,14 +289,15 @@
     if (revealed) { const now = Date.now(); [1, 2, 3, 4].forEach((r) => { $('iv' + r).textContent = fmtIvl(schedule(p, r, now).due - now); }); renderRelated(c, $('c-related'), $('c-related-list')); }
     $('btn-flag').classList.toggle('on', !!p.flag); $('btn-undo').style.visibility = session && session.undo.length ? 'visible' : 'hidden'; $('card').scrollTop = 0;
   }
-  function reveal() { if (revealed) return; revealed = true; renderCard(); }
+  let revealedAt = 0;
+  function reveal() { if (revealed) return; revealed = true; revealedAt = Date.now(); renderCard(); }
   async function rate(r) {
     if (!current || !revealed) return;
-    const now = Date.now(), before = prog(current.id), isNew = before.state === 'new';
+    const now = Date.now(), before = prog(current.id), isNew = before.state === 'new', isRev = before.state === 'review' && !session.cram;
     const after = schedule(before, r, now);
     if (r === 1 && before.state === 'review' && after.lapses >= settings.leechThreshold && !after.leech) { after.leech = true; if (settings.leechAction === 'suspend') after.suspended = true; toast(`Leech: failed ${after.lapses} times — ${settings.leechAction === 'suspend' ? 'suspended. Rewrite it from Browse › Leeches.' : 'tagged.'}`, 4500); }
-    session.undo.push({ card: current, before: progress[current.id] ? { ...progress[current.id] } : null, queue: session.queue.slice(), done: session.done, isNew }); if (session.undo.length > 20) session.undo.shift();
-    progress[current.id] = after; await DB.put('progress', after); await bumpStats(isNew); await logReview(current, before, r);
+    session.undo.push({ card: current, before: progress[current.id] ? { ...progress[current.id] } : null, queue: session.queue.slice(), done: session.done, isNew, isRev }); if (session.undo.length > 20) session.undo.shift();
+    progress[current.id] = after; await DB.put('progress', after); await bumpStats(isNew, 1, isRev); await logReview(current, before, r);
     if (r === 1) { session.again++; session.misses.add(current.parent || current.id); }
     if (settings.burySiblings && current.fam) session.queue = session.queue.filter((c) => c.fam !== current.fam);
     if ((after.state === 'learn' || after.state === 'relearn') && !after.suspended) { session.queue.splice(Math.min(session.queue.length, 3), 0, current); session.total++; }
@@ -300,7 +307,7 @@
   async function undo() {
     if (!session || !session.undo.length) return; const u = session.undo.pop();
     if (u.before) { progress[u.card.id] = u.before; await DB.put('progress', u.before); } else { delete progress[u.card.id]; await DB.del('progress', u.card.id); }
-    await bumpStats(u.isNew, -1); session.queue = u.queue; session.done = u.done; session.total = Math.max(session.total, u.queue.length + u.done + 1);
+    await bumpStats(u.isNew, -1, u.isRev); session.queue = u.queue; session.done = u.done; session.total = Math.max(session.total, u.queue.length + u.done + 1);
     if (current) session.queue.unshift(current); current = cardById(u.card.id) || u.card; revealed = false; renderCard(); toast('Rating undone');
   }
   function skip() { if (!current) return; session.queue.push(current); nextCard(); }
@@ -321,7 +328,17 @@
     const el = $('card'); let x0 = null, y0 = null, moved = false;
     el.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; moved = false; }, { passive: true });
     el.addEventListener('touchmove', (e) => { if (x0 === null) return; const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0; if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) { moved = true; el.style.transform = `translateX(${dx * 0.35}px) rotate(${dx * 0.02}deg)`; } }, { passive: true });
-    el.addEventListener('touchend', (e) => { const dx = (e.changedTouches[0].clientX - x0) || 0; el.style.transform = ''; x0 = null; if (e.target.closest('.related')) return; if (moved && Math.abs(dx) > 70) { if (!revealed) reveal(); else rate(dx > 0 ? 3 : 1); } else if (!moved) reveal(); });
+    el.addEventListener('touchend', (e) => { const dx = (e.changedTouches[0].clientX - x0) || 0; el.style.transform = ''; x0 = null; if (e.target.closest('.related')) return; if (moved && Math.abs(dx) > 70) { if (!revealed) reveal(); else rate(dx > 0 ? 3 : 1); } else if (!moved) tap(e); });
+    // Tap zones: once the answer shows, right half = Good, left half = Again.
+    function tap(e) {
+      if (!revealed) { reveal(); return; }
+      if (!settings.tapRate || e.target.closest('a, img, button, input, textarea')) return;
+      if (Date.now() - revealedAt < 300) return;
+      const r = el.getBoundingClientRect(), right = e.changedTouches[0].clientX > r.left + r.width / 2;
+      flash(right ? 'good' : 'again'); rate(right ? 3 : 1);
+      toast(right ? 'Good — tap Undo to change' : 'Again — tap Undo to change', 1400);
+    }
+    function flash(kind) { const f = document.createElement('div'); f.className = 'tapflash ' + kind; document.body.appendChild(f); setTimeout(() => f.remove(), 260); }
   })();
 
   // ---------- related cards ----------
@@ -375,13 +392,22 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     toast(cards.length + ' cards exported');
   }
+  // Groups look-alike cards (same question, ignoring case/spacing/punctuation
+  // but keeping < > ≤ ≥ and roman numerals) so they can be suspended or deleted.
+  function dupKey(s) { return clozePlain(s).toLowerCase().replace(/[.,;:!?()"'`*_]/g, ' ').replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim(); }
+  function findDupes(cards) {
+    const groups = {}; cards.forEach((c) => { const k = dupKey(c.q); (groups[k] = groups[k] || []).push(c); const ka = 'a:' + dupKey(c.a) + '|' + c.d; if (c.a && c.a.length > 25) (groups[ka] = groups[ka] || []).push(c); });
+    const out = [], seen = new Set(); Object.values(groups).filter((g) => g.length > 1).forEach((g) => g.forEach((c) => { if (!seen.has(c.id)) { seen.add(c.id); out.push(c); } }));
+    return out;
+  }
   function renderBrowse() {
     const chips = $('browse-chips'); chips.innerHTML = '';
-    [{ key: null, name: 'All' }].concat(DOMAINS).concat([{ key: '__mine', name: 'Mine' }, { key: '__edited', name: 'Edited' }, { key: '__flag', name: 'Flagged' }, { key: '__susp', name: 'Suspended' }, { key: '__leech', name: 'Leeches' }, { key: '__cloze', name: 'Cloze' }]).forEach((d) => { const b = document.createElement('button'); b.className = 'chip' + (browseFilter === d.key ? ' on' : ''); b.textContent = d.name; b.onclick = () => { browseFilter = d.key; renderBrowse(); }; chips.appendChild(b); });
+    [{ key: null, name: 'All' }].concat(DOMAINS).concat([{ key: '__mine', name: 'Mine' }, { key: '__edited', name: 'Edited' }, { key: '__flag', name: 'Flagged' }, { key: '__susp', name: 'Suspended' }, { key: '__leech', name: 'Leeches' }, { key: '__cloze', name: 'Cloze' }, { key: '__dup', name: 'Duplicates' }]).forEach((d) => { const b = document.createElement('button'); b.className = 'chip' + (browseFilter === d.key ? ' on' : ''); b.textContent = d.name; b.onclick = () => { browseFilter = d.key; renderBrowse(); }; chips.appendChild(b); });
     const term = $('search').value.trim().toLowerCase(); let cards = allCards().filter((c) => !c.reverse);
     if (browseFilter === '__mine') cards = cards.filter((c) => c.user); else if (browseFilter === '__edited') cards = cards.filter((c) => c.edited);
     else if (browseFilter === '__flag') cards = cards.filter((c) => prog(c.id).flag); else if (browseFilter === '__susp') cards = cards.filter((c) => prog(c.id).suspended);
     else if (browseFilter === '__leech') cards = cards.filter((c) => prog(c.id).leech); else if (browseFilter === '__cloze') cards = cards.filter(isCloze);
+    else if (browseFilter === '__dup') cards = findDupes(cards);
     else if (browseFilter) cards = cards.filter((c) => c.d === browseFilter);
     if (term) cards = cards.filter((c) => (clozePlain(c.q) + ' ' + c.a).toLowerCase().includes(term));
     const list = $('browse-list'); list.innerHTML = ''; const now = Date.now();
@@ -691,7 +717,7 @@ ${cloze ? '- Use cloze cards for sentences that carry one key term or number ("T
   // ---------- settings ----------
   function renderSettings() {
     $('s-new').value = settings.newPerDay; $('s-max').value = settings.maxReviews; $('s-key').value = settings.apiKey; $('s-model').value = settings.model; $('s-gkey').value = settings.gKey || ''; $('s-gcx').value = settings.gCx || ''; $('s-daystart').value = String(settings.dayStart ?? 4);
-    $('s-retention').value = String(settings.retention); $('s-exam').value = settings.examDate || ''; $('s-bury').checked = !!settings.burySiblings; $('s-reverse').checked = !!settings.reverse; $('s-leech').value = settings.leechThreshold; $('s-leechaction').value = settings.leechAction;
+    $('s-retention').value = String(settings.retention); $('s-exam').value = settings.examDate || ''; $('s-bury').checked = !!settings.burySiblings; $('s-reverse').checked = !!settings.reverse; $('s-leech').value = settings.leechThreshold; $('s-leechaction').value = settings.leechAction; $('s-tap').checked = settings.tapRate !== false;
     const d = $('s-domains'); d.innerHTML = '';
     DOMAINS.forEach((dm) => { const l = document.createElement('label'); l.className = 'toggle'; l.innerHTML = `<span>${dm.name} <span style="color:var(--muted);font-size:13px">${dm.weight}%</span></span><input type="checkbox" ${settings.domains.includes(dm.key) ? 'checked' : ''}>`; l.querySelector('input').onchange = (e) => { settings.domains = DOMAINS.map((x) => x.key).filter((k) => k === dm.key ? e.target.checked : settings.domains.includes(k)); saveSettings(); }; d.appendChild(l); });
     renderDeckSelect(); renderSync();
@@ -701,7 +727,7 @@ ${cloze ? '- Use cloze cards for sentences that carry one key term or number ("T
   }
   function saveSettingsFromUI() {
     settings.newPerDay = Math.max(0, +$('s-new').value || 0); settings.maxReviews = Math.max(5, +$('s-max').value || 200); settings.apiKey = $('s-key').value.trim(); settings.model = $('s-model').value.trim() || DEFAULTS.model; settings.gKey = $('s-gkey').value.trim(); settings.gCx = $('s-gcx').value.trim(); settings.dayStart = +$('s-daystart').value;
-    settings.retention = +$('s-retention').value; settings.examDate = $('s-exam').value; settings.burySiblings = $('s-bury').checked; const rev = $('s-reverse').checked; if (rev !== settings.reverse) { settings.reverse = rev; invalidate(); } settings.leechThreshold = Math.max(3, +$('s-leech').value || 8); settings.leechAction = $('s-leechaction').value;
+    settings.retention = +$('s-retention').value; settings.examDate = $('s-exam').value; settings.burySiblings = $('s-bury').checked; const rev = $('s-reverse').checked; if (rev !== settings.reverse) { settings.reverse = rev; invalidate(); } settings.leechThreshold = Math.max(3, +$('s-leech').value || 8); settings.leechAction = $('s-leechaction').value; settings.tapRate = $('s-tap').checked;
     saveSettings();
   }
   async function exportBackup() { const data = { app: 'orthodeck', version: APP_VERSION, exported: new Date().toISOString(), progress: Object.values(progress), overrides: Object.values(overrides), usercards: Object.values(userCards), chats: await DB.getAll('chats'), stats: Object.values(stats), queue: Object.values(queue), log: await DB.getAll('log'), settings: { ...settings, apiKey: '', gKey: '', dbxKey: '', dbxRefresh: '', dbxRev: '', dbxLastSync: 0, dbxLastSnapshot: 0 } }; const blob = new Blob([JSON.stringify(data)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `orthodeck-backup-${todayKey()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
@@ -1186,7 +1212,7 @@ ${sibs.length ? sibs.map((s) => `[${s.id}] ${clozePlain(s.q)} >>> ${s.a}`).join(
     $('btn-q-next').onclick = () => { const nxt = nextQueueId(qCur?.id); if (nxt) openQueueCard(nxt); };
     $('btn-q-accept-all').onclick = async () => { const ids = Object.keys(queue).filter((id) => !queue[id].dup); const dups = Object.keys(queue).length - ids.length; if (!ids.length || !confirm(`Accept ${ids.length} cards without reviewing them?${dups ? ` (${dups} possible duplicates stay in the queue)` : ''}`)) return; for (const id of ids) await acceptQueueCard(id); toast(`${ids.length} cards added`); renderImport(); };
     $('btn-q-discard-all').onclick = async () => { const ids = Object.keys(queue); if (!ids.length || !confirm(`Discard all ${ids.length} generated cards?`)) return; for (const id of ids) await discardQueueCard(id); renderImport(); };
-    ['s-new', 's-max', 's-key', 's-model', 's-gkey', 's-gcx', 's-daystart', 's-retention', 's-exam', 's-bury', 's-reverse', 's-leech', 's-leechaction'].forEach((id) => ($(id).onchange = saveSettingsFromUI));
+    ['s-new', 's-max', 's-key', 's-model', 's-gkey', 's-gcx', 's-daystart', 's-retention', 's-exam', 's-bury', 's-reverse', 's-leech', 's-leechaction', 's-tap'].forEach((id) => ($(id).onchange = saveSettingsFromUI));
     $('btn-deck-export').onclick = exportDeck; $('btn-deck-import').onclick = () => $('deck-file').click(); $('deck-file').onchange = (e) => e.target.files[0] && importDeck(e.target.files[0]);
     $('updbar-go').onclick = () => { swReloading = true; $('updbar-text').textContent = 'Reloading…'; setTimeout(() => location.reload(), 400); };
     $('updbar-x').onclick = () => $('updbar').classList.add('hidden');

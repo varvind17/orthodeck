@@ -85,6 +85,10 @@
   .progressline i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
   .cardwrap { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px 16px 0; }
   .card { flex: 1; min-height: 0; background: var(--surface); border-radius: 20px; padding: 22px 20px 24px; box-shadow: 0 1px 0 var(--line); display: flex; flex-direction: column; overflow-y: auto; -webkit-overflow-scrolling: touch; position: relative; touch-action: pan-y; transition: transform .18s ease, opacity .18s ease; }
+  .tapflash { position: fixed; inset: 0; pointer-events: none; z-index: 50; animation: tapfl .26s ease-out forwards; }
+  .tapflash.good { background: linear-gradient(to left, color-mix(in srgb, var(--good) 35%, transparent), transparent 60%); }
+  .tapflash.again { background: linear-gradient(to right, color-mix(in srgb, var(--again) 35%, transparent), transparent 60%); }
+  @keyframes tapfl { from { opacity: 1; } to { opacity: 0; } }
   .card.swipe-left { transform: translateX(-40px) rotate(-2deg); opacity: .6; }
   .card.swipe-right { transform: translateX(40px) rotate(2deg); opacity: .6; }
   .card .tag { font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
@@ -345,7 +349,7 @@
         <div class="edited" id="c-edited"></div>
         <div class="related hidden" id="c-related"><h4>Related</h4><div id="c-related-list"></div></div>
       </div>
-      <div class="hint" id="c-hint">Tap to reveal</div>
+      <div class="hint" id="c-hint">Tap to reveal · then tap right = Good, left = Again</div>
     </div>
   </div>
   <div class="toolrow">
@@ -488,12 +492,13 @@
       </select></label>
       <p class="note">Higher retention = shorter intervals and more daily reviews. Raise it in the weeks before the OITE, lower it afterward.</p>
       <label class="field"><span>New cards per day</span><input id="s-new" type="number" min="0" max="500" inputmode="numeric"></label>
-      <label class="field"><span>Max reviews per session</span><input id="s-max" type="number" min="5" max="1000" inputmode="numeric"></label>
+      <label class="field"><span>Max reviews per day</span><input id="s-max" type="number" min="5" max="1000" inputmode="numeric"></label>
       <label class="field"><span>New day starts at</span><select id="s-daystart">
         <option value="0">Midnight</option><option value="1">1:00 AM</option><option value="2">2:00 AM</option><option value="3">3:00 AM</option><option value="4">4:00 AM</option><option value="5">5:00 AM</option><option value="6">6:00 AM</option><option value="7">7:00 AM</option><option value="8">8:00 AM</option>
       </select></label>
       <label class="field"><span>Exam date (for countdown)</span><input id="s-exam" type="date"></label>
       <label class="toggle"><span>Bury siblings <span style="color:var(--muted);font-size:13px">— don't show Garden II right after Garden I</span></span><input id="s-bury" type="checkbox"></label>
+      <label class="toggle"><span>Tap to rate <span style="color:var(--muted);font-size:13px">— after the answer shows, tap right = Good, left = Again</span></span><input id="s-tap" type="checkbox"></label>
       <label class="toggle"><span>Reverse cards for classifications <span style="color:var(--muted);font-size:13px">— answer → name</span></span><input id="s-reverse" type="checkbox"></label>
       <label class="field"><span>Leech threshold (lapses)</span><input id="s-leech" type="number" min="3" max="30" inputmode="numeric"></label>
       <label class="field"><span>Leech action</span><select id="s-leechaction"><option value="suspend">Suspend and tag</option><option value="tag">Tag only</option></select></label>
