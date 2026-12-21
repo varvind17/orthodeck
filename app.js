@@ -10,11 +10,11 @@
   const MIN = 60 * 1000, DAY = 24 * 60 * MIN;
   const LEARN_STEPS = [1, 10], RELEARN_STEPS = [10];
   const LEARN_AHEAD = 20 * MIN;
-  const APP_VERSION = 'v4.6';
+  const APP_VERSION = 'v4.7';
   const DEFAULTS = {
     id: 'main', newPerDay: 40, maxReviews: 200, domains: DOMAINS.map((d) => d.key),
     apiKey: '', model: 'claude-sonnet-4-6', gKey: '', gCx: '', dayStart: 4,
-    retention: 0.9, burySiblings: true, reverse: true, leechThreshold: 8, leechAction: 'suspend', examDate: '',
+    retention: 0.9, burySiblings: true, leechThreshold: 8, leechAction: 'suspend', examDate: '',
     dbxKey: '', dbxRefresh: '', dbxFreq: 'weekly', dbxLastSync: 0, dbxLastSnapshot: 0, dbxRev: '',
     qPerDay: 10, qMode: 'auto', qSections: [], qStyle: 'mixed', qLapse: true, tapRate: true
   };
@@ -67,11 +67,6 @@
     if (cardIndex && !force) return cardIndex;
     const list = SEED_CARDS.map(resolve).concat(Object.values(userCards).map((c) => ({ ...c, user: true })));
     list.forEach((c) => { c.fam = familyKey(c, c.q); });
-    if (settings.reverse) {
-      const rev = [];
-      list.forEach((c) => { if (c.t === 'classification' && !isCloze(c) && c.a.length < 90) rev.push({ ...c, id: c.id + '_r', q: c.a, a: c.q, reverse: true, parent: c.id, images: [], fam: c.fam }); });
-      list.push(...rev);
-    }
     cardIndex = list; return list;
   }
   const invalidate = () => { cardIndex = null; };
@@ -523,6 +518,28 @@
     };
   }
   const claude = (system, messages, maxTokens) => claudeFull(system, messages, maxTokens).then((r) => r.text);
+  // Newer models can think before answering. If the thinking uses up max_tokens, the reply has no text.
+  // Ask with a roomy budget, retry once with more room, and explain (instead of storing a blank) if it still fails.
+  async function claudeText(system, messages, maxTokens = 4000) {
+    let r = await claudeFull(system, messages, maxTokens);
+    if (!r.text && r.stop !== 'refusal') r = await claudeFull(system, messages, r.stop === 'max_tokens' ? maxTokens * 3 : maxTokens);
+    if (r.text) return r.text;
+    if (r.stop === 'refusal') throw new Error(`${r.model} declined to answer that one. Try rephrasing.`);
+    if (/thinking/.test(r.kinds)) throw new Error(`${r.model} spent its whole budget thinking and sent no text. Tap send to try again, or pick a different model in Settings.`);
+    throw new Error(`${r.model} sent back no text (stopped: ${r.stop || 'unknown'}). Tap send to try again.`);
+  }
+  // The API wants user/assistant turns alternating and starting with the user.
+  // Drop old "(no reply)" placeholders and merge back-to-back turns from the same side.
+  function apiHistory(h, keep = 12) {
+    const out = [];
+    h.forEach((m) => {
+      if (!m.content || (m.role === 'assistant' && /^\(no reply\)$/.test(m.content))) return;
+      const last = out[out.length - 1];
+      if (last && last.role === m.role) last.content += '\n\n' + m.content; else out.push({ role: m.role, content: m.content });
+    });
+    const tail = out.slice(-keep); while (tail.length && tail[0].role !== 'user') tail.shift();
+    return tail;
+  }
 
   // ---------- chat ----------
   let chatHistory = [];
@@ -538,7 +555,7 @@
   async function openChatCtx(ctx) {
     chatCtx = ctx; chatCard = ctx.card || null;
     const saved = await DB.get('chats', ctx.id);
-    chatHistory = saved ? saved.messages : [];
+    chatHistory = saved ? saved.messages.filter((m) => !(m.role === 'assistant' && m.content === '(no reply)')) : [];
     $('chat-title').textContent = ctx.title;
     const box = $('chat-chips'); box.innerHTML = '';
     ctx.chips.forEach(([label, prompt]) => {
@@ -595,8 +612,8 @@ ${cards.map((c) => `[${c.id}] ${clozePlain(c.q)} >>> ${c.a}`).join('\n')}`;
     text = (text || $('chat-text').value).trim(); if (!text || !chatCtx) return; if (!settings.apiKey) { toast('Add your Anthropic API key in Settings first.'); return; }
     $('chat-text').value = ''; $('chat-text').style.height = 'auto'; chatHistory.push({ role: 'user', content: text }); renderChat();
     const thinking = document.createElement('div'); thinking.className = 'msg ai'; thinking.textContent = '…'; $('chat-list').appendChild(thinking);
-    try { const reply = await claude(chatCtx.system, chatHistory.slice(-12), 800); chatHistory.push({ role: 'assistant', content: reply || '(no reply)' }); await DB.put('chats', { id: chatCtx.id, messages: chatHistory }); }
-    catch (e) { chatHistory.pop(); renderChat(); $('chat-text').value = text; toast(/Failed to fetch/i.test(e.message) ? 'No connection. Chat needs a signal; studying does not.' : 'Chat failed: ' + e.message, 4500); return; }
+    try { const reply = await claudeText(chatCtx.system, apiHistory(chatHistory)); chatHistory.push({ role: 'assistant', content: reply }); await DB.put('chats', { id: chatCtx.id, messages: chatHistory }); }
+    catch (e) { chatHistory.pop(); renderChat(); if (!$('chat-text').value) $('chat-text').value = text; toast(/Failed to fetch/i.test(e.message) ? 'No connection. Chat needs a signal; studying does not.' : 'Chat failed: ' + e.message, 4500); return; }
     renderChat();
   }
 
@@ -613,7 +630,7 @@ ${cards.map((c) => `[${c.id}] ${clozePlain(c.q)} >>> ${c.a}`).join('\n')}`;
 3) Give one memory hook per group if a natural one exists (don't force it).
 4) End with a "5-minute reading" line per group: what to look up and where (textbook chapter/section or a landmark paper by name), no URLs.
 Do not repeat the cards verbatim. If anything on a card looks wrong, say so plainly.`;
-    try { $('explain-text').textContent = await claude(sys, [{ role: 'user', content: 'Missed cards:\n' + list }], 1500); }
+    try { $('explain-text').textContent = await claudeText(sys, [{ role: 'user', content: 'Missed cards:\n' + list }], 4000); }
     catch (e) { $('explain-text').textContent = 'Could not get an explanation: ' + e.message; }
   }
 
@@ -717,7 +734,7 @@ ${cloze ? '- Use cloze cards for sentences that carry one key term or number ("T
   // ---------- settings ----------
   function renderSettings() {
     $('s-new').value = settings.newPerDay; $('s-max').value = settings.maxReviews; $('s-key').value = settings.apiKey; $('s-model').value = settings.model; $('s-gkey').value = settings.gKey || ''; $('s-gcx').value = settings.gCx || ''; $('s-daystart').value = String(settings.dayStart ?? 4);
-    $('s-retention').value = String(settings.retention); $('s-exam').value = settings.examDate || ''; $('s-bury').checked = !!settings.burySiblings; $('s-reverse').checked = !!settings.reverse; $('s-leech').value = settings.leechThreshold; $('s-leechaction').value = settings.leechAction; $('s-tap').checked = settings.tapRate !== false;
+    $('s-retention').value = String(settings.retention); $('s-exam').value = settings.examDate || ''; $('s-bury').checked = !!settings.burySiblings; $('s-leech').value = settings.leechThreshold; $('s-leechaction').value = settings.leechAction; $('s-tap').checked = settings.tapRate !== false;
     const d = $('s-domains'); d.innerHTML = '';
     DOMAINS.forEach((dm) => { const l = document.createElement('label'); l.className = 'toggle'; l.innerHTML = `<span>${dm.name} <span style="color:var(--muted);font-size:13px">${dm.weight}%</span></span><input type="checkbox" ${settings.domains.includes(dm.key) ? 'checked' : ''}>`; l.querySelector('input').onchange = (e) => { settings.domains = DOMAINS.map((x) => x.key).filter((k) => k === dm.key ? e.target.checked : settings.domains.includes(k)); saveSettings(); }; d.appendChild(l); });
     renderDeckSelect(); renderSync();
@@ -727,7 +744,7 @@ ${cloze ? '- Use cloze cards for sentences that carry one key term or number ("T
   }
   function saveSettingsFromUI() {
     settings.newPerDay = Math.max(0, +$('s-new').value || 0); settings.maxReviews = Math.max(5, +$('s-max').value || 200); settings.apiKey = $('s-key').value.trim(); settings.model = $('s-model').value.trim() || DEFAULTS.model; settings.gKey = $('s-gkey').value.trim(); settings.gCx = $('s-gcx').value.trim(); settings.dayStart = +$('s-daystart').value;
-    settings.retention = +$('s-retention').value; settings.examDate = $('s-exam').value; settings.burySiblings = $('s-bury').checked; const rev = $('s-reverse').checked; if (rev !== settings.reverse) { settings.reverse = rev; invalidate(); } settings.leechThreshold = Math.max(3, +$('s-leech').value || 8); settings.leechAction = $('s-leechaction').value; settings.tapRate = $('s-tap').checked;
+    settings.retention = +$('s-retention').value; settings.examDate = $('s-exam').value; settings.burySiblings = $('s-bury').checked; settings.leechThreshold = Math.max(3, +$('s-leech').value || 8); settings.leechAction = $('s-leechaction').value; settings.tapRate = $('s-tap').checked;
     saveSettings();
   }
   async function exportBackup() { const data = { app: 'orthodeck', version: APP_VERSION, exported: new Date().toISOString(), progress: Object.values(progress), overrides: Object.values(overrides), usercards: Object.values(userCards), chats: await DB.getAll('chats'), stats: Object.values(stats), queue: Object.values(queue), log: await DB.getAll('log'), settings: { ...settings, apiKey: '', gKey: '', dbxKey: '', dbxRefresh: '', dbxRev: '', dbxLastSync: 0, dbxLastSnapshot: 0 } }; const blob = new Blob([JSON.stringify(data)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `orthodeck-backup-${todayKey()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
@@ -1212,7 +1229,7 @@ ${sibs.length ? sibs.map((s) => `[${s.id}] ${clozePlain(s.q)} >>> ${s.a}`).join(
     $('btn-q-next').onclick = () => { const nxt = nextQueueId(qCur?.id); if (nxt) openQueueCard(nxt); };
     $('btn-q-accept-all').onclick = async () => { const ids = Object.keys(queue).filter((id) => !queue[id].dup); const dups = Object.keys(queue).length - ids.length; if (!ids.length || !confirm(`Accept ${ids.length} cards without reviewing them?${dups ? ` (${dups} possible duplicates stay in the queue)` : ''}`)) return; for (const id of ids) await acceptQueueCard(id); toast(`${ids.length} cards added`); renderImport(); };
     $('btn-q-discard-all').onclick = async () => { const ids = Object.keys(queue); if (!ids.length || !confirm(`Discard all ${ids.length} generated cards?`)) return; for (const id of ids) await discardQueueCard(id); renderImport(); };
-    ['s-new', 's-max', 's-key', 's-model', 's-gkey', 's-gcx', 's-daystart', 's-retention', 's-exam', 's-bury', 's-reverse', 's-leech', 's-leechaction', 's-tap'].forEach((id) => ($(id).onchange = saveSettingsFromUI));
+    ['s-new', 's-max', 's-key', 's-model', 's-gkey', 's-gcx', 's-daystart', 's-retention', 's-exam', 's-bury', 's-leech', 's-leechaction', 's-tap'].forEach((id) => ($(id).onchange = saveSettingsFromUI));
     $('btn-deck-export').onclick = exportDeck; $('btn-deck-import').onclick = () => $('deck-file').click(); $('deck-file').onchange = (e) => e.target.files[0] && importDeck(e.target.files[0]);
     $('updbar-go').onclick = () => { swReloading = true; $('updbar-text').textContent = 'Reloading…'; setTimeout(() => location.reload(), 400); };
     $('updbar-x').onclick = () => $('updbar').classList.add('hidden');

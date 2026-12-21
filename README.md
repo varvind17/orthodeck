@@ -53,7 +53,6 @@ Chat needs a signal; studying does not. Usage is billed to your key at Anthropic
 
 **Siblings are buried:** after you rate "Garden I", the other Garden grades won't appear in the same session, so you learn the fact rather than the sequence. Turn off in Settings.
 
-**Reverse cards:** every classification card also exists reversed (answer → name). Turn off in Settings if you want fewer cards.
 
 **Leeches:** a card failed 8 times (adjustable) is tagged and suspended. Browse → **Leeches** lists them; rewrite or unsuspend.
 
@@ -185,4 +184,4 @@ When adding cards to `cards.js`, add them at the **end** of a domain block. Card
 
 - The seed deck was written as a study aid, not a clinical reference. Numbers and thresholds drift between sources and years — verify anything you'd act on.
 - iOS can evict a PWA's stored data if the app isn't opened for several weeks and the phone runs low on space. Export a backup now and then.
-- Built: FSRS scheduler with target retention, seed deck (1,891 one-fact cards + reverse classification cards), per-card editing/images, AI chat, chapter importer with review queue, web image search (Commons/Google), Dropbox sync and backup, desktop layout with multi-select, one-tap postpone, and a question bank with per-option explanations and chat. Not built: subspecialty "advanced" tiers and the curated "What's new" PubMed feed.
+- Built: FSRS scheduler with target retention, seed deck (1,891 one-fact cards), per-card editing/images, AI chat, chapter importer with review queue, web image search (Commons/Google), Dropbox sync and backup, desktop layout with multi-select, one-tap postpone, and a question bank with per-option explanations and chat. Not built: subspecialty "advanced" tiers and the curated "What's new" PubMed feed.
