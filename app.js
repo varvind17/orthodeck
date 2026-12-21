@@ -10,7 +10,7 @@
   const MIN = 60 * 1000, DAY = 24 * 60 * MIN;
   const LEARN_STEPS = [1, 10], RELEARN_STEPS = [10];
   const LEARN_AHEAD = 20 * MIN;
-  const APP_VERSION = 'v4.7';
+  const APP_VERSION = 'v4.8';
   const DEFAULTS = {
     id: 'main', newPerDay: 40, maxReviews: 200, domains: DOMAINS.map((d) => d.key),
     apiKey: '', model: 'claude-sonnet-4-6', gKey: '', gCx: '', dayStart: 4,
@@ -191,6 +191,7 @@
     if (c.learn) parts.push(`<em>${c.learn}</em> still learning`);
     if (c.fresh) parts.push(`<em>${c.fresh}</em> new`);
     $('due-lead').innerHTML = (parts.length ? parts.join(', ') + '.' : (c.freshTotal ? 'All caught up. New cards unlock tomorrow.' : 'All caught up.')) + (c.waiting ? `<br><span style="font-size:.6em;color:var(--muted)">${c.waiting} more waiting beyond today's limit of ${settings.maxReviews} — Postpone spreads them out.</span>` : '');
+    renderHomeSync();
     const qn = Object.keys(queue).length; $('queue-note').classList.toggle('hidden', !qn);
     $('queue-note').innerHTML = qn ? `<b style="color:var(--accent)">${qn}</b> generated ${qn === 1 ? 'card is' : 'cards are'} waiting for your review.` : '';
     if (settings.examDate) { const days = Math.ceil((new Date(settings.examDate + 'T00:00') - Date.now()) / DAY); const unseen = allCards().filter((c) => active(c) && settings.domains.includes(c.d) && prog(c.id).state === 'new').length; const perDay = settings.newPerDay || 1; const need = Math.ceil(unseen / perDay); $('exam-note').classList.remove('hidden'); $('exam-note').innerHTML = days >= 0 ? `<b style="color:var(--accent)">${days}</b> days to the exam · ${unseen} unseen cards ≈ ${need} days at ${perDay}/day${need > days ? ' — raise new cards/day to finish in time' : ''}.` : 'Exam date has passed — update it in Settings.'; } else $('exam-note').classList.add('hidden');
@@ -1141,15 +1142,42 @@ ${sibs.length ? sibs.map((s) => `[${s.id}] ${clozePlain(s.q)} >>> ${s.a}`).join(
     if ($('browse').classList.contains('active')) renderBrowse();
     if ($('settings').classList.contains('active')) renderSettings();
   }
+  // Home-screen sync button: spins while any sync runs, and a small line under
+  // the buttons says when this device last synced.
+  let syncBusy = false;
+  function renderHomeSync() {
+    const btn = $('btn-home-sync'), note = $('home-sync-note'); if (!btn || !note) return;
+    const on = !!settings.dbxRefresh;
+    btn.classList.toggle('syncing', syncBusy); btn.disabled = syncBusy;
+    btn.setAttribute('aria-label', syncBusy ? 'Syncing…' : (on ? 'Sync with Dropbox' : 'Set up Dropbox sync'));
+    note.classList.toggle('hidden', !on);
+    if (!on) return;
+    if (syncBusy) { note.textContent = 'Syncing with Dropbox…'; return; }
+    const t = settings.dbxLastSync || 0;
+    note.textContent = 'Last synced ' + (!t ? 'never' : (Date.now() - t < 90000 ? 'just now' : fmtIvl(Date.now() - t) + ' ago')) + '.';
+  }
+  function homeSync() {
+    if (syncBusy) return;
+    if (!settings.dbxRefresh) {
+      show('settings'); renderSettings();
+      const sec = $('sync-section'); if (sec) sec.scrollIntoView({ block: 'start' });
+      toast('Connect Dropbox here first, then the sync button works from the home screen.', 4500);
+      return;
+    }
+    doSync(true);
+  }
   async function doSync(manual) {
     if (!settings.dbxRefresh) return;
+    syncBusy = true; renderHomeSync();
     try {
       const r = await Sync.run();
       renderSync();
-      if (manual) toast('Synced. ' + (r.counts.progress || 0) + ' cards tracked, ' + r.images + ' photos stored.', 3500);
+      if (manual) toast(r.changed ? 'Synced. Changes from your other device are in.' : 'Synced. Already up to date.', 3000);
     } catch (e) {
       $('sync-status').textContent = '';
       toast((manual ? 'Sync failed: ' : 'Background sync failed: ') + e.message, 5000);
+    } finally {
+      syncBusy = false; renderHomeSync();
     }
   }
   async function showRestoreOptions() {
@@ -1181,6 +1209,7 @@ ${sibs.length ? sibs.map((s) => `[${s.id}] ${clozePlain(s.q)} >>> ${s.a}`).join(
     $('btn-browse').onclick = () => { show('browse'); renderBrowse(); };
     $('btn-settings').onclick = () => { show('settings'); renderSettings(); };
     $('btn-stats').onclick = () => { show('stats'); renderStats(); };
+    $('btn-home-sync').onclick = homeSync;
     $('btn-stats-back').onclick = () => { show('home'); renderHome(); };
     $('btn-view-leeches').onclick = () => { browseFilter = '__leech'; show('browse'); renderBrowse(); };
     $('btn-view-flags').onclick = () => { browseFilter = '__flag'; show('browse'); renderBrowse(); };

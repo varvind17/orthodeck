@@ -118,7 +118,7 @@ iOS can throw away a PWA's storage if the app sits unopened for weeks, and clear
 
 **What gets synced.** Progress, your own cards, your edits, the import queue, daily counts and study settings. API keys are never uploaded. Photos upload once each, as separate files, so a routine sync moves a few hundred kB rather than tens of megabytes.
 
-**How often.** Settings → *Sync automatically*: every open, daily, weekly (the default) or manual only. **Sync now** runs it on demand. Dropbox issues a refresh token that does not expire, so after connecting once the phone keeps syncing on its own; you only reconnect if you revoke access.
+**How often.** Settings → *Sync automatically*: every open, daily, weekly (the default) or manual only. **Sync now** runs it on demand, and so does the circular-arrows button at the top of the home screen, which spins while it syncs and shows when this device last synced. Dropbox issues a refresh token that does not expire, so after connecting once the phone keeps syncing on its own; you only reconnect if you revoke access.
 
 **It merges, it does not overwrite.** Every record carries the time it was last changed and the newer side wins, per card. So you can review on the phone on the ward, edit cards on a laptop that evening, and sync both without either one wiping the other. Deletes are remembered as deletes, so a card you removed on the laptop does not come back from the phone.
 
