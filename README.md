@@ -28,7 +28,7 @@ Files in this folder:
 6. Under **Build and deployment → Branch**, choose `main` and `/ (root)`, click **Save**.
 7. Wait a minute, refresh the Pages screen. It shows your address, e.g. `https://YOURNAME.github.io/orthodeck/`. Open it in a browser to check it loads.
 
-Public repository means the *app code* is public. Your study progress, edits, images, chats and API key never leave your phone.
+Public repository means the *app code* is public. Your study progress, edits, images, chats and API key never leave your phone (unless you turn on Dropbox sync, which copies everything but the keys to your own Dropbox).
 
 ## Part 2 — Install on your iPhone
 
@@ -43,7 +43,7 @@ Public repository means the *app code* is public. Your study progress, edits, im
 2. In OrthoDeck tap the gear → **AI chat** → paste the key. It's stored only on the phone (and is not included in backups).
 3. On any card tap **Ask AI**. The quick chips (Mechanism, Why not X?, Mnemonic, Quiz me, Related) are one-tap prompts.
 
-Once you've asked about a card, the chat is saved and shows under the answer on the back of that card ("Your AI chat"), collapsed or open as you last left it, with **Continue this chat** to pick it up again. Chats stay on the device they were made on; Dropbox sync does not carry them.
+Once you've asked about a card, the chat is saved and shows under the answer on the back of that card ("Your AI chat"), collapsed or open as you last left it, with **Continue this chat** to pick it up again. Chats sync through Dropbox with everything else, so a chat started on the phone shows on the laptop after both have synced, and clearing a chat clears it on both.
 
 Chat needs a signal; studying does not. Usage is billed to your key at Anthropic's normal API rates; a typical question costs well under a cent. The default model is set in Settings and can be changed to any current Claude model name.
 

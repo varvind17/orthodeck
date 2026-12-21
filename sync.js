@@ -26,7 +26,7 @@ const Sync = (() => {
   const SNAP_KEEP = 10;
   const SNAP_EVERY = 7 * 24 * 3600 * 1000;
   const TOMB_TTL = 90 * 24 * 3600 * 1000;
-  const STORES = ['progress', 'overrides', 'usercards', 'stats', 'queue', 'settings', 'questions'];
+  const STORES = ['progress', 'overrides', 'usercards', 'stats', 'queue', 'settings', 'questions', 'chats'];
   // Kept on this device only: credentials, and the sync bookkeeping itself.
   const LOCAL_ONLY = ['apiKey', 'gKey', 'gCx', 'dbxKey', 'dbxRefresh', 'dbxRev', 'dbxLastSync', 'dbxLastSnapshot', 'dbxFreq', 'statsLocalDay'];
   const LS_VERIFIER = 'od-dbx-verifier', LS_STATE = 'od-dbx-state', LS_KEY = 'od-dbx-key';
@@ -189,6 +189,24 @@ const Sync = (() => {
 
   const newest = (a, b) => (((a && a.u) || 0) >= ((b && b.u) || 0) ? a : b);
 
+  // Chats grow by appending, so when one copy is the other plus more messages,
+  // keep the longer one even if the shorter was written later. Chats from
+  // before syncing existed carry no stamp, and this also stops a phone and a
+  // laptop from swapping the same unstamped chat back and forth. If the two
+  // copies have really diverged, the newer one wins like any other record.
+  function mergeChat(a, b) {
+    const ma = (a && a.messages) || [], mb = (b && b.messages) || [];
+    const isPrefix = (x, y) => x.length <= y.length && x.every((m, i) => y[i] && y[i].role === m.role && y[i].content === m.content);
+    let pick = null;
+    if (isPrefix(ma, mb)) pick = b; else if (isPrefix(mb, ma)) pick = a;
+    if (!pick) return newest(a, b);
+    const other = pick === a ? b : a, top = Math.max(a.u || 0, b.u || 0);
+    // The longer copy must end up with the newest stamp, or the device holding
+    // the shorter one would never take it.
+    if ((pick.u || 0) < top || ((pick.u || 0) === top && (other.u || 0) === top && ma.length !== mb.length)) return Object.assign({}, pick, { u: top + 1 });
+    return pick;
+  }
+
   function mergeState(local, remote) {
     const merged = { v: 1, stores: {}, tombstones: [], images: Object.assign({}, remote.images || {}, local.images || {}) };
     const tombs = {};
@@ -201,6 +219,7 @@ const Sync = (() => {
         // Daily review counts are per-device tallies, not a shared value:
         // taking the larger count keeps a day studied on both devices honest.
         if (e && store === 'stats') m[r.id] = { id: r.id, reviews: Math.max(e.reviews || 0, r.reviews || 0), new: Math.max(e.new || 0, r.new || 0), u: Math.max(e.u || 0, r.u || 0) };
+        else if (e && store === 'chats') m[r.id] = mergeChat(r, e);
         else m[r.id] = newest(r, e);
       });
       // A delete beats any record older than it.

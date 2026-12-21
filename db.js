@@ -9,8 +9,8 @@ const DB = (() => {
   const NAME = 'orthodeck';
   const VERSION = 5;
   const STORES = ['progress', 'overrides', 'usercards', 'settings', 'chats', 'stats', 'queue', 'log', 'tombstones', 'questions'];
-  // 'log' is append-only and 'chats' are device-local, so neither needs stamping.
-  const SYNCED = ['progress', 'overrides', 'usercards', 'settings', 'stats', 'queue', 'questions'];
+  // 'log' is append-only and stays on the device, so it needs no stamping.
+  const SYNCED = ['progress', 'overrides', 'usercards', 'settings', 'chats', 'stats', 'queue', 'questions'];
   let dbp = null;
 
   function open() {
