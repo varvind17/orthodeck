@@ -43,6 +43,8 @@ Public repository means the *app code* is public. Your study progress, edits, im
 2. In OrthoDeck tap the gear → **AI chat** → paste the key. It's stored only on the phone (and is not included in backups).
 3. On any card tap **Ask AI**. The quick chips (Mechanism, Why not X?, Mnemonic, Quiz me, Related) are one-tap prompts.
 
+Once you've asked about a card, the chat is saved and shows under the answer on the back of that card ("Your AI chat"), collapsed or open as you last left it, with **Continue this chat** to pick it up again. Chats stay on the device they were made on; Dropbox sync does not carry them.
+
 Chat needs a signal; studying does not. Usage is billed to your key at Anthropic's normal API rates; a typical question costs well under a cent. The default model is set in Settings and can be changed to any current Claude model name.
 
 ## Part 4 — Studying

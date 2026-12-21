@@ -10,13 +10,13 @@
   const MIN = 60 * 1000, DAY = 24 * 60 * MIN;
   const LEARN_STEPS = [1, 10], RELEARN_STEPS = [10];
   const LEARN_AHEAD = 20 * MIN;
-  const APP_VERSION = 'v4.8';
+  const APP_VERSION = 'v4.9';
   const DEFAULTS = {
     id: 'main', newPerDay: 40, maxReviews: 200, domains: DOMAINS.map((d) => d.key),
     apiKey: '', model: 'claude-sonnet-4-6', gKey: '', gCx: '', dayStart: 4,
     retention: 0.9, burySiblings: true, leechThreshold: 8, leechAction: 'suspend', examDate: '',
     dbxKey: '', dbxRefresh: '', dbxFreq: 'weekly', dbxLastSync: 0, dbxLastSnapshot: 0, dbxRev: '',
-    qPerDay: 10, qMode: 'auto', qSections: [], qStyle: 'mixed', qLapse: true, tapRate: true
+    qPerDay: 10, qMode: 'auto', qSections: [], qStyle: 'mixed', qLapse: true, tapRate: true, cardChatOpen: false
   };
   const TYPES = { classification: 'Classification', anatomy: 'Anatomy / approach', diagnosis: 'Diagnosis', management: 'Management', cloze: 'Cloze' };
   const FLAGS = { '': 'None', verify: 'Verify against source', notboard: 'Not board-relevant', hard: 'Keeps tripping me', fix: 'Needs rewrite' };
@@ -282,8 +282,28 @@
     const imgs = $('c-imgs'); imgs.innerHTML = ''; (c.images || []).forEach((im) => imgs.appendChild(imgEl(im)));
     $('c-edited').textContent = c.edited ? 'Edited by you' : '';
     $('c-reveal').classList.toggle('hidden', !revealed); $('c-hint').classList.toggle('hidden', revealed); $('showbar').classList.toggle('hidden', revealed); $('ratebar').classList.toggle('hidden', !revealed);
-    if (revealed) { const now = Date.now(); [1, 2, 3, 4].forEach((r) => { $('iv' + r).textContent = fmtIvl(schedule(p, r, now).due - now); }); renderRelated(c, $('c-related'), $('c-related-list')); }
+    if (revealed) { const now = Date.now(); [1, 2, 3, 4].forEach((r) => { $('iv' + r).textContent = fmtIvl(schedule(p, r, now).due - now); }); renderRelated(c, $('c-related'), $('c-related-list')); renderCardChat(c); } else $('c-chat').classList.add('hidden');
     $('btn-flag').classList.toggle('on', !!p.flag); $('btn-undo').style.visibility = session && session.undo.length ? 'visible' : 'hidden'; $('card').scrollTop = 0;
+  }
+  // Saved AI chat for this card, shown under the answer once it is revealed.
+  // Chip prompts are shown by their short label rather than the full prompt.
+  async function renderCardChat(c) {
+    const box = $('c-chat'), list = $('c-chat-list'); let saved = null;
+    try { saved = await DB.get('chats', c.id); } catch (e) {}
+    if (!current || current.id !== c.id || !revealed) return;
+    const msgs = ((saved && saved.messages) || []).filter((m) => m.content && !(m.role === 'assistant' && m.content === '(no reply)'));
+    const answers = msgs.filter((m) => m.role === 'assistant').length;
+    box.classList.toggle('hidden', !answers); if (!answers) { list.innerHTML = ''; return; }
+    const label = {}; CARD_CHIPS.forEach(([l, p]) => { label[p] = l; });
+    list.innerHTML = '';
+    msgs.forEach((m) => {
+      const el = document.createElement(m.role === 'user' ? 'div' : 'p');
+      el.className = m.role === 'user' ? 'cq' : 'ca';
+      el.textContent = m.role === 'user' ? (label[m.content] || m.content) : m.content;
+      list.appendChild(el);
+    });
+    $('c-chat-sum').textContent = 'Your AI chat · ' + answers + (answers === 1 ? ' answer' : ' answers');
+    box.open = !!settings.cardChatOpen;
   }
   let revealedAt = 0;
   function reveal() { if (revealed) return; revealed = true; revealedAt = Date.now(); renderCard(); }
@@ -324,11 +344,11 @@
     const el = $('card'); let x0 = null, y0 = null, moved = false;
     el.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; moved = false; }, { passive: true });
     el.addEventListener('touchmove', (e) => { if (x0 === null) return; const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0; if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) { moved = true; el.style.transform = `translateX(${dx * 0.35}px) rotate(${dx * 0.02}deg)`; } }, { passive: true });
-    el.addEventListener('touchend', (e) => { const dx = (e.changedTouches[0].clientX - x0) || 0; el.style.transform = ''; x0 = null; if (e.target.closest('.related')) return; if (moved && Math.abs(dx) > 70) { if (!revealed) reveal(); else rate(dx > 0 ? 3 : 1); } else if (!moved) tap(e); });
+    el.addEventListener('touchend', (e) => { const dx = (e.changedTouches[0].clientX - x0) || 0; el.style.transform = ''; x0 = null; if (e.target.closest('.related, .cardchat')) return; if (moved && Math.abs(dx) > 70) { if (!revealed) reveal(); else rate(dx > 0 ? 3 : 1); } else if (!moved) tap(e); });
     // Tap zones: once the answer shows, right half = Good, left half = Again.
     function tap(e) {
       if (!revealed) { reveal(); return; }
-      if (!settings.tapRate || e.target.closest('a, img, button, input, textarea')) return;
+      if (!settings.tapRate || e.target.closest('a, img, button, input, textarea, .cardchat')) return;
       if (Date.now() - revealedAt < 300) return;
       const r = el.getBoundingClientRect(), right = e.changedTouches[0].clientX > r.left + r.width / 2;
       flash(right ? 'good' : 'again'); rate(right ? 3 : 1);
@@ -1225,6 +1245,8 @@ ${sibs.length ? sibs.map((s) => `[${s.id}] ${clozePlain(s.q)} >>> ${s.a}`).join(
     $('btn-explain').onclick = explainMisses; $('btn-explain-close').onclick = () => closeSheet('explain');
     $('btn-edit').onclick = () => current && openEdit(current, false);
     $('btn-chat').onclick = () => current && openChat(current);
+    $('btn-c-chat-open').onclick = (e) => { e.stopPropagation(); if (current) openChat(current); };
+    $('c-chat').addEventListener('toggle', async () => { if ($('c-chat').classList.contains('hidden')) return; const o = $('c-chat').open; if (o !== !!settings.cardChatOpen) { settings.cardChatOpen = o; await saveSettings(); } });
     $('btn-new-card').onclick = () => openEdit({ d: browseFilter && !browseFilter.startsWith('__') ? browseFilter : 'trauma', t: 'management', q: '', a: '', images: [] }, true);
     $('search').oninput = renderBrowse;
     $('btn-preview-close').onclick = () => closeSheet('preview');
@@ -1244,7 +1266,7 @@ ${sibs.length ? sibs.map((s) => `[${s.id}] ${clozePlain(s.q)} >>> ${s.a}`).join(
     document.querySelectorAll('#img-sources .chip').forEach((b) => (b.onclick = () => { imgSource = b.dataset.src; document.querySelectorAll('#img-sources .chip').forEach((x) => x.classList.toggle('on', x === b)); if ($('img-q').value) runImageSearch(false); }));
     $('btn-img-open-google').onclick = () => { const q = cleanQuery($('img-q').value); if (q) window.open('https://www.google.com/search?tbm=isch&q=' + encodeURIComponent(q), '_blank'); };
     $('btn-img-paste').onclick = pasteImage; $('btn-imgp-back').onclick = () => closeSheet('imgpreview'); $('btn-imgp-add').onclick = addSelectedImage;
-    $('btn-chat-close').onclick = () => closeSheet('chat'); $('btn-chat-clear').onclick = async () => { if (!chatCtx) return; chatHistory = []; await DB.del('chats', chatCtx.id); renderChat(); };
+    $('btn-chat-close').onclick = () => { closeSheet('chat'); if (current && revealed && $('study').classList.contains('active')) renderCardChat(current); }; $('btn-chat-clear').onclick = async () => { if (!chatCtx) return; chatHistory = []; await DB.del('chats', chatCtx.id); renderChat(); };
     $('btn-chat-send').onclick = () => sendChat(); $('chat-text').addEventListener('input', (e) => { e.target.style.height = 'auto'; e.target.style.height = Math.min(120, e.target.scrollHeight) + 'px'; });
     const goImport = () => { show('import'); renderImport(); updateWords(); };
     $('btn-import-home').onclick = goImport; $('btn-import-settings').onclick = () => { saveSettingsFromUI(); goImport(); };

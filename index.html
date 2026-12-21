@@ -250,6 +250,11 @@
 <style>
   .toolrow { flex-wrap: wrap; }
   .related { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .cardchat { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; text-align: left; }
+  .cardchat summary { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; cursor: pointer; padding: 4px 0; }
+  .cardchat .cq { font-size: 13.5px; font-weight: 600; color: var(--accent); margin: 12px 0 4px; }
+  .cardchat .ca { font-size: 15px; line-height: 1.45; white-space: pre-wrap; margin: 0; }
+  .cardchat-open { margin-top: 12px; font-size: 14px; color: var(--accent); font-weight: 600; padding: 6px 0; }
   .related h4 { margin: 0 0 6px; font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
   .related button { display: block; width: 100%; text-align: left; padding: 7px 0; font-size: 14.5px; border-top: 1px solid var(--line); }
   .related button:first-of-type { border-top: 0; }
@@ -353,6 +358,7 @@
         <div class="a" id="c-a"></div>
         <div class="imgs" id="c-imgs"></div>
         <div class="edited" id="c-edited"></div>
+        <details class="cardchat hidden" id="c-chat"><summary id="c-chat-sum">Your AI chat</summary><div id="c-chat-list"></div><button class="cardchat-open" id="btn-c-chat-open">Continue this chat</button></details>
         <div class="related hidden" id="c-related"><h4>Related</h4><div id="c-related-list"></div></div>
       </div>
       <div class="hint" id="c-hint">Tap to reveal · then tap right = Good, left = Again</div>
