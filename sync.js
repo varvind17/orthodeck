@@ -212,12 +212,13 @@ const Sync = (() => {
   // carried, or the daily review cap (`rev`) resets to zero on the other device.
   // When the merge changes the copy with the newest stamp, the result gets a
   // newer stamp still, or a device already holding that stamp would never take it.
-  const STAT_FIELDS = ['reviews', 'new', 'rev'];
+  const STAT_FIELDS = ['reviews', 'new', 'rev', 'cards'];
   function mergeStats(a, b) {
     const out = { id: a.id };
-    STAT_FIELDS.forEach((k) => { out[k] = Math.max(a[k] || 0, b[k] || 0); });
+    // A field neither copy has stays absent (older versions don't write `cards`).
+    STAT_FIELDS.forEach((k) => { if (a[k] !== undefined || b[k] !== undefined) out[k] = Math.max(a[k] || 0, b[k] || 0); });
     const ua = a.u || 0, ub = b.u || 0, top = Math.max(ua, ub);
-    const same = (x) => STAT_FIELDS.every((k) => (x[k] || 0) === out[k]);
+    const same = (x) => STAT_FIELDS.every((k) => (x[k] || 0) === (out[k] || 0));
     const holders = [a, b].filter((x) => (x.u || 0) === top);
     out.u = holders.every(same) ? top : top + 1;
     return out;

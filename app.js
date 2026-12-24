@@ -10,7 +10,7 @@
   const MIN = 60 * 1000, DAY = 24 * 60 * MIN;
   const LEARN_STEPS = [1, 10], RELEARN_STEPS = [10];
   const LEARN_AHEAD = 20 * MIN;
-  const APP_VERSION = 'v4.11';
+  const APP_VERSION = 'v4.12';
   const DEFAULTS = {
     id: 'main', newPerDay: 40, maxReviews: 200, domains: DOMAINS.map((d) => d.key),
     apiKey: '', model: 'claude-sonnet-4-6', gKey: '', gCx: '', dayStart: 4,
@@ -125,14 +125,27 @@
   function enabledCards(domainKey) { const keys = domainKey ? [domainKey] : settings.domains; return allCards().filter((c) => keys.includes(c.d) && active(c)); }
   function newToday() { return (stats[todayKey()] || {}).new || 0; }
   // Limits are per day: what's left is the setting minus what was already done today.
-  function revToday() { return (stats[todayKey()] || {}).rev || 0; }
-  function reviewsLeft() { return Math.max(0, (settings.maxReviews || 200) - revToday()); }
+  // One daily limit covers every card studied: new, learning and reviews. Each
+  // card counts once a day, however many learning steps it takes. `cards` is
+  // that tally; days recorded before it existed fall back to reviews + new.
+  function cardsToday() { const s = stats[todayKey()] || {}; return Math.max(s.cards || 0, (s.rev || 0) + (s.new || 0)); }
+  function limitLeft() { return Math.max(0, (settings.maxReviews || 100) - cardsToday()); }
+  const firstToday = (p) => !p.last || p.last < startOfDay(0);
+  // Share what's left of today's limit: learning cards first, then due reviews,
+  // and new cards only once every due review fits.
+  function splitLimit(learnUnpaid, dueRev, freshAvail) {
+    const left = limitLeft(); let b = left;
+    const learn = Math.min(learnUnpaid, b); b -= learn;
+    const rev = Math.min(dueRev, b); b -= rev;
+    const waiting = dueRev - rev, newLeft = Math.max(0, settings.newPerDay - newToday());
+    const fresh = waiting ? 0 : Math.min(freshAvail, newLeft, b);
+    return { learn, rev, waiting, fresh, held: Math.min(freshAvail, newLeft) - fresh, left };
+  }
   function counts(domainKey) {
-    const now = Date.now(); let due = 0, learn = 0, fresh = 0, seen = 0, total = 0;
-    enabledCards(domainKey).forEach((c) => { const p = prog(c.id); total++; if (p.state === 'new') fresh++; else { seen++; if (p.due <= now) { if (p.state === 'review') due++; else learn++; } } });
-    const newAllowed = Math.max(0, settings.newPerDay - newToday());
-    const left = reviewsLeft();
-    return { due: Math.min(due, left), dueTotal: due, waiting: Math.max(0, due - left), learn, fresh: Math.min(fresh, newAllowed), freshTotal: fresh, seen, total };
+    const now = Date.now(); let due = 0, learnPaid = 0, learnUnpaid = 0, fresh = 0, seen = 0, total = 0;
+    enabledCards(domainKey).forEach((c) => { const p = prog(c.id); total++; if (p.state === 'new') fresh++; else { seen++; if (p.due <= now) { if (p.state === 'review') due++; else if (firstToday(p)) learnUnpaid++; else learnPaid++; } } });
+    const s = splitLimit(learnUnpaid, due, fresh);
+    return { due: s.rev, dueTotal: due, waiting: s.waiting, learn: learnPaid + s.learn, fresh: s.fresh, freshTotal: fresh, held: s.held, left: s.left, seen, total };
   }
   function buildQueue(domainKey, opts = {}) {
     const now = Date.now(); const cards = enabledCards(domainKey);
@@ -140,12 +153,21 @@
     cards.forEach((c) => { const p = prog(c.id); if (p.state === 'new') fresh.push(c); else if (p.state === 'review') { if (opts.cram || p.due <= now) review.push(c); } else if (opts.cram || p.due <= now + (opts.ahead ? LEARN_AHEAD : 0)) learning.push(c); });
     shuffle(review); shuffle(fresh); learning.sort((a, b) => prog(a.id).due - prog(b.id).due);
     if (opts.cram) return shuffle(learning.concat(review));
-    const newAllowed = opts.ahead ? (opts.limit || 10) : (opts.limit ? opts.limit : Math.max(0, settings.newPerDay - newToday()));
+    // Normal sessions follow the daily limit. "Quick 10" / "10 more" are extra
+    // study on purpose: due reviews still come before any new card.
+    let reviewCap, newAllowed;
+    if (opts.ahead) { const lim = opts.limit || 10; reviewCap = lim; newAllowed = Math.max(0, lim - learning.length - Math.min(review.length, lim)); }
+    else {
+      const paid = learning.filter((c) => !firstToday(prog(c.id))), unpaid = learning.filter((c) => firstToday(prog(c.id)));
+      const s = splitLimit(unpaid.length, review.length, fresh.length);
+      learning.length = 0; paid.concat(unpaid.slice(0, s.learn)).sort((a, b) => prog(a.id).due - prog(b.id).due).forEach((c) => learning.push(c));
+      reviewCap = s.rev; newAllowed = opts.limit ? Math.min(opts.limit, s.fresh) : s.fresh;
+    }
     let picked = weightedPick(fresh, newAllowed * 3).filter((c) => !c.reverse || prog(c.parent).state !== 'new');
     // A card and its reverse never share a session (deduped below).
     if (settings.burySiblings) { const seenFam = new Set(); picked = picked.filter((c) => { if (!c.fam) return true; if (seenFam.has(c.fam)) return false; seenFam.add(c.fam); return true; }); }
     picked = picked.slice(0, newAllowed);
-    let q = learning.concat(review.slice(0, reviewsLeft()));
+    let q = learning.concat(review.slice(0, reviewCap));
     q = q.concat(picked); const base = new Set(); q = q.filter((c) => { const k = c.parent || c.id; if (base.has(k)) return false; base.add(k); return true; }); picked = q.filter((c) => prog(c.id).state === 'new'); q = q.filter((c) => prog(c.id).state !== 'new');
     picked.forEach((c, i) => { const pos = Math.min(q.length, Math.floor((i + 1) * q.length / (picked.length + 1)) + i); q.splice(pos, 0, c); });
     if (opts.limit) q = q.slice(0, opts.limit);
@@ -174,7 +196,7 @@
     invalidate();
   }
   const saveSettings = () => DB.put('settings', settings);
-  async function bumpStats(isNew, delta = 1, isRev = false) { const k = todayKey(); stats[k] = stats[k] || { id: k, reviews: 0, new: 0, rev: 0 }; stats[k].reviews = Math.max(0, stats[k].reviews + delta); if (isNew) stats[k].new = Math.max(0, stats[k].new + delta); if (isRev) stats[k].rev = Math.max(0, (stats[k].rev || 0) + delta); await DB.put('stats', stats[k]); }
+  async function bumpStats(isNew, delta = 1, isRev = false, isFirst = false) { const k = todayKey(); if (stats[k] && isFirst && stats[k].cards === undefined) stats[k].cards = cardsToday(); stats[k] = stats[k] || { id: k, reviews: 0, new: 0, rev: 0, cards: 0 }; if (isFirst) stats[k].cards = Math.max(0, (stats[k].cards || 0) + delta); stats[k].reviews = Math.max(0, stats[k].reviews + delta); if (isNew) stats[k].new = Math.max(0, stats[k].new + delta); if (isRev) stats[k].rev = Math.max(0, (stats[k].rev || 0) + delta); await DB.put('stats', stats[k]); }
   async function logReview(card, before, r) { await DB.put('log', { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), cardId: card.id, d: card.d, r, state: before.state, ts: Date.now() }); }
 
   // ---------- navigation ----------
@@ -190,7 +212,9 @@
     if (c.due) parts.push(`<em>${c.due}</em> ${c.due === 1 ? 'card' : 'cards'} due`);
     if (c.learn) parts.push(`<em>${c.learn}</em> still learning`);
     if (c.fresh) parts.push(`<em>${c.fresh}</em> new`);
-    $('due-lead').innerHTML = (parts.length ? parts.join(', ') + '.' : (c.freshTotal ? 'All caught up. New cards unlock tomorrow.' : 'All caught up.')) + (c.waiting ? `<br><span style="font-size:.6em;color:var(--muted)">${c.waiting} more waiting beyond today's limit of ${settings.maxReviews} — Postpone spreads them out.</span>` : '');
+    const lim = settings.maxReviews || 100, sub = (t) => `<br><span style="font-size:.6em;color:var(--muted)">${t}</span>`;
+    const lead = parts.length ? parts.join(', ') + '.' : !c.left ? `Done for today — you've studied your ${lim} cards.` : (c.freshTotal ? 'All caught up. New cards unlock tomorrow.' : 'All caught up.');
+    $('due-lead').innerHTML = lead + (c.waiting ? sub(`${c.waiting} more reviews due beyond today's limit of ${lim}. New cards wait until reviews are done — Postpone spreads them out.`) : (c.held && c.due ? sub('New cards fill in once reviews fit in today\'s limit.') : ''));
     renderHomeSync();
     const qn = Object.keys(queue).length; $('queue-note').classList.toggle('hidden', !qn);
     $('queue-note').innerHTML = qn ? `<b style="color:var(--accent)">${qn}</b> generated ${qn === 1 ? 'card is' : 'cards are'} waiting for your review.` : '';
@@ -309,11 +333,11 @@
   function reveal() { if (revealed) return; revealed = true; revealedAt = Date.now(); renderCard(); }
   async function rate(r) {
     if (!current || !revealed) return;
-    const now = Date.now(), before = prog(current.id), isNew = before.state === 'new', isRev = before.state === 'review' && !session.cram;
+    const now = Date.now(), before = prog(current.id), isNew = before.state === 'new', isRev = before.state === 'review' && !session.cram, isFirst = !session.cram && firstToday(before);
     const after = schedule(before, r, now);
     if (r === 1 && before.state === 'review' && after.lapses >= settings.leechThreshold && !after.leech) { after.leech = true; if (settings.leechAction === 'suspend') after.suspended = true; toast(`Leech: failed ${after.lapses} times — ${settings.leechAction === 'suspend' ? 'suspended. Rewrite it from Browse › Leeches.' : 'tagged.'}`, 4500); }
-    session.undo.push({ card: current, before: progress[current.id] ? { ...progress[current.id] } : null, queue: session.queue.slice(), done: session.done, isNew, isRev }); if (session.undo.length > 20) session.undo.shift();
-    progress[current.id] = after; await DB.put('progress', after); await bumpStats(isNew, 1, isRev); await logReview(current, before, r);
+    session.undo.push({ card: current, before: progress[current.id] ? { ...progress[current.id] } : null, queue: session.queue.slice(), done: session.done, isNew, isRev, isFirst }); if (session.undo.length > 20) session.undo.shift();
+    progress[current.id] = after; await DB.put('progress', after); await bumpStats(isNew, 1, isRev, isFirst); await logReview(current, before, r);
     if (r === 1) { session.again++; session.misses.add(current.parent || current.id); }
     if (settings.burySiblings && current.fam) session.queue = session.queue.filter((c) => c.fam !== current.fam);
     if ((after.state === 'learn' || after.state === 'relearn') && !after.suspended) { session.queue.splice(Math.min(session.queue.length, 3), 0, current); session.total++; }
@@ -323,7 +347,7 @@
   async function undo() {
     if (!session || !session.undo.length) return; const u = session.undo.pop();
     if (u.before) { progress[u.card.id] = u.before; await DB.put('progress', u.before); } else { delete progress[u.card.id]; await DB.del('progress', u.card.id); }
-    await bumpStats(u.isNew, -1, u.isRev); session.queue = u.queue; session.done = u.done; session.total = Math.max(session.total, u.queue.length + u.done + 1);
+    await bumpStats(u.isNew, -1, u.isRev, u.isFirst); session.queue = u.queue; session.done = u.done; session.total = Math.max(session.total, u.queue.length + u.done + 1);
     if (current) session.queue.unshift(current); current = cardById(u.card.id) || u.card; revealed = false; renderCard(); toast('Rating undone');
   }
   function skip() { if (!current) return; session.queue.push(current); nextCard(); }

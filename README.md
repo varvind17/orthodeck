@@ -60,6 +60,8 @@ Chat needs a signal; studying does not. Usage is billed to your key at Anthropic
 
 **Cloze cards:** write `The {{c1::deep deltoid}} resists lateral talar shift` in the front. The importer makes these for list-heavy text.
 
+**Daily limit.** Settings → *Cards per day* is one budget for everything you study: new cards, learning cards and reviews. Each card counts once a day, however many learning steps it takes. The budget goes to learning cards first, then due reviews; new cards only come once every due review fits, up to *Max new cards per day*. If more reviews are due than the limit allows, new cards wait until the backlog clears. **Quick 10** and **10 more** are extra study past the limit, and they still show due reviews before new cards.
+
 **Missed a day?** The red **Postpone today's reviews** button on the home screen moves the whole due pile across the next three days, most-at-risk cards first, and respects your daily review cap — if the backlog is bigger than three days at that cap, it spreads over as many days as it needs. Nothing is rated, so stability, difficulty, reps and lapses are untouched: FSRS never learns that a card was hard when the truth was that you were in the OR. (Auto-rating a skipped card as "Hard" would do the opposite — difficulty climbs, intervals shorten, and next month's load goes up.)
 
 **Cram mode** (home screen) ignores scheduling and shows everything you've seen in a domain — for the last days before the exam.
