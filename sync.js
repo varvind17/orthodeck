@@ -207,6 +207,22 @@ const Sync = (() => {
     return pick;
   }
 
+  // Daily counts are per-device tallies, not a shared value: taking the larger
+  // of each keeps a day studied on both devices honest. Every field has to be
+  // carried, or the daily review cap (`rev`) resets to zero on the other device.
+  // When the merge changes the copy with the newest stamp, the result gets a
+  // newer stamp still, or a device already holding that stamp would never take it.
+  const STAT_FIELDS = ['reviews', 'new', 'rev'];
+  function mergeStats(a, b) {
+    const out = { id: a.id };
+    STAT_FIELDS.forEach((k) => { out[k] = Math.max(a[k] || 0, b[k] || 0); });
+    const ua = a.u || 0, ub = b.u || 0, top = Math.max(ua, ub);
+    const same = (x) => STAT_FIELDS.every((k) => (x[k] || 0) === out[k]);
+    const holders = [a, b].filter((x) => (x.u || 0) === top);
+    out.u = holders.every(same) ? top : top + 1;
+    return out;
+  }
+
   function mergeState(local, remote) {
     const merged = { v: 1, stores: {}, tombstones: [], images: Object.assign({}, remote.images || {}, local.images || {}) };
     const tombs = {};
@@ -216,9 +232,7 @@ const Sync = (() => {
       ((remote.stores || {})[store] || []).forEach((r) => { m[r.id] = r; });
       ((local.stores || {})[store] || []).forEach((r) => {
         const e = m[r.id];
-        // Daily review counts are per-device tallies, not a shared value:
-        // taking the larger count keeps a day studied on both devices honest.
-        if (e && store === 'stats') m[r.id] = { id: r.id, reviews: Math.max(e.reviews || 0, r.reviews || 0), new: Math.max(e.new || 0, r.new || 0), u: Math.max(e.u || 0, r.u || 0) };
+        if (e && store === 'stats') m[r.id] = mergeStats(r, e);
         else if (e && store === 'chats') m[r.id] = mergeChat(r, e);
         else m[r.id] = newest(r, e);
       });
